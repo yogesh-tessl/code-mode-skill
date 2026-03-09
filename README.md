@@ -37,7 +37,11 @@ All sandbox options are **isolated from the host filesystem and network by defau
 
 ## Install
 
-Copy the `SKILL.md` and `references/` directory into your agent's skills directory (e.g. `~/.claude/skills/code-mode/` for Claude Code).
+```bash
+npx skills add chenhunghan/code-mode-skill
+```
+
+Or manually copy the `SKILL.md` and `references/` directory into your agent's skills directory.
 
 ## Usage
 
