@@ -1,6 +1,6 @@
-# Code Mode Skill for Claude Code
+# Code Mode Skill
 
-A [Claude Code](https://docs.anthropic.com/en/docs/claude-code) skill that helps you add **code mode** to any MCP server — so LLMs can write small processing scripts that run against large API responses in a sandboxed runtime, and only the script's compact output enters the context window.
+An agent skill that helps you add **code mode** to any MCP server — so LLMs can write small processing scripts that run against large API responses in a sandboxed runtime, and only the script's compact output enters the context window. Works with any AI agent that supports agent skills.
 
 **Typical result: 65–99% context reduction.**
 
@@ -37,15 +37,11 @@ All sandbox options are **isolated from the host filesystem and network by defau
 
 ## Install
 
-```bash
-claude skill add --from chenhunghan/code-mode-skill
-```
-
-Or manually copy the `SKILL.md` and `references/` directory to `~/.claude/skills/code-mode/`.
+Copy the `SKILL.md` and `references/` directory into your agent's skills directory (e.g. `~/.claude/skills/code-mode/` for Claude Code).
 
 ## Usage
 
-Just ask Claude Code to add code mode to your MCP server:
+Just ask your agent to add code mode to your MCP server:
 
 - "I want to add code mode to my MCP server to reduce token usage"
 - "Add a sandboxed code execution tool to my TypeScript MCP server"
