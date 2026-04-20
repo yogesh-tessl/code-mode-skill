@@ -1,52 +1,13 @@
 ---
 name: code-mode
-description: >
-  Add a "code mode" tool to an existing MCP server so LLMs can write small
-  processing scripts that run against large API responses in a sandboxed
-  runtime — only the script's compact output enters the LLM context window.
-  Use this skill whenever someone wants to add code mode, context reduction,
-  script execution, sandbox execution, or LLM-generated-code processing to
-  an MCP server. Also trigger when users mention reducing token usage, shrinking
-  API responses, running user-provided code safely, or adding a code execution
-  tool to their MCP server — in any language (TypeScript, Python, Go, Rust, etc.).
+description: "Add a 'code mode' tool to an existing MCP server so LLMs can write small processing scripts that run against large API responses in a sandboxed runtime — only the script's compact output enters the LLM context window. Use this skill whenever someone wants to add code mode, context reduction, script execution, sandbox execution, or LLM-generated-code processing to an MCP server. Also trigger when users mention reducing token usage, shrinking API responses, running user-provided code safely, or adding a code execution tool to their MCP server — in any language (TypeScript, Python, Go, Rust, etc.)."
 ---
 
 # Code Mode for MCP Servers
 
-## What is Code Mode?
+## Workflow
 
-When an MCP tool returns a large API response (e.g. listing 500 Kubernetes pods,
-200 SCIM users, or thousands of GitHub issues), that entire payload enters the
-LLM's context window — consuming tokens and degrading performance.
-
-Code mode flips the approach: instead of dumping raw data into context, the LLM
-writes a small processing script. The MCP server runs the script in a **sandboxed
-runtime** against the raw data, and only the script's stdout enters context.
-
-This works especially well with well-known APIs (SCIM, Kubernetes, GitHub, Stripe,
-Slack, AWS, etc.) because the LLM already knows the response schema from training
-data — it can write the extraction script in one shot without inspecting the data.
-
-**Typical results: 65–99% context reduction.**
-
-### Inspiration
-
-- [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode-mcp/)
-- [claude-context-mode](https://github.com/mksglu/claude-context-mode)
-
----
-
-## How This Skill Works
-
-This is an **interactive planning skill**. Work with the user step-by-step:
-
-1. **Understand** their MCP server (language, framework, what tools return large data)
-2. **Select** a sandbox that fits their server language and security needs
-3. **Plan** the implementation together
-4. **Implement** the code mode tool, sandbox executor, and benchmark
-5. **Verify** with benchmarks comparing before/after context sizes
-
-Do not jump ahead. Confirm each step with the user before proceeding.
+Interactive planning skill — confirm each step with the user before proceeding. Inspired by [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode-mcp/) and [claude-context-mode](https://github.com/mksglu/claude-context-mode).
 
 ---
 
@@ -72,46 +33,14 @@ The sandbox must be **isolated from the host filesystem and network by default**
 and **secure by default**. Present the user with options that match their server
 language, using the reference in `references/sandbox-options.md`.
 
-### Quick Selection Guide
+### Quick Defaults (by server language)
 
-**If the server is TypeScript/JavaScript:**
+- **TypeScript/JS**: `quickjs-emscripten` — WASM sandbox, ~1MB, best default
+- **Python**: `RestrictedPython` (lightweight) or `pyodide` (stronger WASM isolation)
+- **Go**: `goja` — pure Go JS interpreter, zero CGO, used by Grafana/k6
+- **Rust**: `boa_engine` (pure Rust JS) or `wasmtime` (strongest WASM isolation)
 
-| Sandbox | Script Language | Isolation | Size | Notes |
-|---|---|---|---|---|
-| `quickjs-emscripten` | JavaScript | WASM (no fs/net) | ~1MB | Lightweight, actively maintained, best default |
-| `pyodide` | Python | WASM (no fs/net) | ~20MB | Full CPython in WASM, heavier |
-| `isolated-vm` | JavaScript | V8 isolate (no fs/net) | ~5MB native | Fast, separate V8 heap, not WASM |
-
-**If the server is Python:**
-
-| Sandbox | Script Language | Isolation | Size | Notes |
-|---|---|---|---|---|
-| `RestrictedPython` | Python | AST-restricted compile | Tiny | Compiles to restricted bytecode, no I/O by default |
-| `pyodide` (in-process WASM) | Python | WASM | ~20MB | Heavier but stronger isolation than RestrictedPython |
-| `quickjs` (via `quickjs` PyPI) | JavaScript | WASM/native | Small | Run JS from Python |
-
-**If the server is Go:**
-
-| Sandbox | Script Language | Isolation | Size | Notes |
-|---|---|---|---|---|
-| `goja` | JavaScript | Pure Go interpreter | Zero CGO | No fs/net, widely used (used by Grafana) |
-| `Wazero` | WASM guest (JS/Python compiled to WASM) | WASM runtime, pure Go | Zero CGO | Strongest isolation, runs any WASM module |
-| `starlark-go` | Starlark (Python dialect) | Pure Go interpreter | Zero CGO | Deterministic, no I/O, used by Bazel |
-
-**If the server is Rust:**
-
-| Sandbox | Script Language | Isolation | Size | Notes |
-|---|---|---|---|---|
-| `boa_engine` | JavaScript | Pure Rust interpreter | No unsafe deps | ES2024 support, embeddable |
-| `wasmtime` / `wasmer` | WASM guest | WASM runtime | Strong | Run any WASM module, strongest isolation |
-| `deno_core` | JavaScript/TypeScript | V8-based | Larger | Full V8, powerful but heavier |
-| `rustpython` | Python | Pure Rust interpreter | Moderate | Less mature but functional |
-
-Read `references/sandbox-options.md` for detailed tradeoffs on each option.
-
-**Present 2–3 options** to the user (filtered to their server language), explain
-the tradeoffs briefly, and let them choose. If they're unsure, recommend the
-lightest WASM-based option for their language.
+See `references/sandbox-options.md` for full comparison tables and security analysis. Present 2–3 options to the user filtered to their language. If unsure, recommend the lightest WASM-based option.
 
 ---
 
@@ -174,17 +103,70 @@ Follow the confirmed plan. Implement in this order:
 Keep the implementation minimal — don't over-abstract. The executor and tool
 can each be a single file.
 
+### Reference: Minimal Executor (TypeScript + quickjs-emscripten)
+
+```typescript
+import { getQuickJS } from "quickjs-emscripten";
+
+export async function executeCodeMode(rawData: string, script: string): Promise<string> {
+  const QuickJS = await getQuickJS();
+  const vm = QuickJS.newContext();
+  try {
+    const dataHandle = vm.newString(rawData);
+    vm.setProp(vm.global, "DATA", dataHandle);
+    dataHandle.dispose();
+
+    let stdout = "";
+    const logFn = vm.newFunction("log", (...args) => {
+      stdout += args.map(a => vm.getString(a)).join(" ") + "\n";
+    });
+    const consoleObj = vm.newObject();
+    vm.setProp(consoleObj, "log", logFn);
+    vm.setProp(vm.global, "console", consoleObj);
+    logFn.dispose();
+    consoleObj.dispose();
+
+    const result = vm.evalCode(script);
+    if (result.error) {
+      const err = vm.dump(result.error);
+      result.error.dispose();
+      throw new Error(`Script error: ${JSON.stringify(err)}`);
+    }
+    result.value.dispose();
+    return stdout.trimEnd();
+  } finally {
+    vm.dispose();
+  }
+}
+```
+
+### Reference: MCP Tool Handler Pattern
+
+```typescript
+server.tool("code_mode", {
+  command: z.string().describe("The underlying API call to execute"),
+  code: z.string().describe("Processing script to run against the response"),
+  language: z.enum(["javascript"]).default("javascript"),
+}, async ({ command, code }) => {
+  const rawResponse = await executeOriginalTool(command);
+  const beforeBytes = Buffer.byteLength(rawResponse, "utf-8");
+  const output = await executeCodeMode(rawResponse, code);
+  const afterBytes = Buffer.byteLength(output, "utf-8");
+  const reduction = ((1 - afterBytes / beforeBytes) * 100).toFixed(1);
+  return {
+    content: [{
+      type: "text",
+      text: `${output}\n\n[code-mode: ${(beforeBytes/1024).toFixed(1)}KB → ${(afterBytes/1024).toFixed(1)}KB (${reduction}% reduction)]`,
+    }],
+  };
+});
+```
+
 ### Implementation Tips
 
-- The `DATA` variable should always be a **string** (JSON-serialized). The
-  script is responsible for parsing it if needed (`JSON.parse(DATA)` in JS,
-  `json.loads(DATA)` in Python).
-- Include the reduction measurement in every response so the user/LLM can
-  see the savings: `[code-mode: {before}KB -> {after}KB ({pct}% reduction)]`
-- Set a reasonable default timeout (10s) and memory limit if the sandbox
-  supports it.
-- Return clear error messages if the script fails — the LLM will use the
-  error to fix its script on the next call.
+- `DATA` is always a JSON string — the script parses it (`JSON.parse(DATA)` / `json.loads(DATA)`).
+- Set a default timeout (10s) and memory limit if the sandbox supports it.
+- Return clear error messages on script failure — the LLM uses the error to self-correct.
 
 ---
 
